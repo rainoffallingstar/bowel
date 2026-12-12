@@ -1,0 +1,57 @@
+# Builds an Android APK of this branch for on-device testing beside an
+# installed release: the development package (dev.moho.app, mygo.json's
+# default) with the debug key, so Android installs it next to com.oboo.bowel
+# and a phone keeps its settings. Run by hand only; nothing is published.
+name: Android test APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install the NDK that mobile/android/build.sh pins
+        run: |
+          ndk="$(sed -n 's/^NDK_VERSION=//p' mobile/android/build.sh)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" >/dev/null
+
+      - name: Build mihomo for the VPN module
+        env:
+          JNI_DIR: ${{ github.workspace }}/internal/droidvpn/kotlin/src/main/jniLibs
+        run: ./mobile/android/build.sh mihomo
+
+      - name: Fetch the core's notices and the geo data
+        env:
+          GOOS: android
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/fetch-core.sh
+
+      # No versionCode/identifier change: mygo.json's android section is left
+      # as the development build has it (dev.moho.app), and the debug key is
+      # used, so this installs beside a release and shares nothing with it.
+      - name: Build the app
+        run: |
+          mkdir -p dist
+          go tool mygo build -platform android/arm64 .
+          mv "build/android/bowel-$(jq -r .version mygo.json).apk" dist/bowel-test-android-arm64.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-test
+          if-no-files-found: error
+          path: dist/bowel-test-android-arm64.apk
